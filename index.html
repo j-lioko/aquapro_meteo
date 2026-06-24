@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>AquaPro Météo Agricole</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<style>
+body{margin:0;font-family:Arial,sans-serif;background:#eef6f1;color:#1f3328}
+header{background:#1f7a4d;color:white;text-align:center;padding:18px}
+main{max-width:1200px;margin:auto;padding:18px}
+.panel{background:white;margin-bottom:18px;padding:18px;border-radius:16px;box-shadow:0 4px 18px #0002}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
+input,select,button{padding:11px;border-radius:9px;border:1px solid #ccc;font-size:15px}
+button{background:#1f7a4d;color:white;border:none;font-weight:bold;cursor:pointer}
+button:hover{background:#145c39}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.card{background:#f4fbf7;border-left:6px solid #1f7a4d;padding:12px;border-radius:12px}
+.card strong{display:block;font-size:14px}
+.card span{font-size:21px;font-weight:bold;color:#1f7a4d}
+.warn{border-left-color:#f59e0b}.danger{border-left-color:#d93025}.blue{border-left-color:#2563eb}
+table{width:100%;border-collapse:collapse;min-width:1000px}
+th,td{border-bottom:1px solid #ddd;padding:8px;text-align:center}
+th{background:#1f7a4d;color:white}
+.tablebox{overflow-x:auto}
+canvas{width:100%;height:260px;border:1px solid #ddd;border-radius:12px;background:white}
+.error{color:#d93025;font-weight:bold;text-align:center}
+.info{text-align:center;font-weight:bold;margin:10px}
+.small{font-size:13px;color:#666}
+</style>
+</head>
+
+<body>
+<header>
+<h1>🌱 AquaPro Météo Agricole</h1>
+<p>ETP • pluie • Kc • arrosage • alertes cultures</p>
+</header>
+
+<main>
+
+<section class="panel">
+<h2>1. Localisation météo</h2>
+<div class="grid">
+<input id="postalCode" placeholder="Code postal ex : 87000">
+<select id="communeSelect"><option value="">Commune automatique</option></select>
+<select id="daySelect">
+<option value="0">Aujourd’hui</option>
+<option value="1">Demain</option>
+<option value="2">Après-demain</option>
+<option value="5">Dans 5 jours</option>
+<option value="10">Dans 10 jours</option>
+<option value="15">Dans 15 jours</option>
+</select>
+<button onclick="searchCommunes()">Chercher communes</button>
+<button onclick="loadWeather()">Afficher météo</button>
+</div>
+<div id="info" class="info"></div>
+<div id="error" class="error"></div>
+</section>
+
+<section class="panel">
+<h2>2. Météo du jour choisi</h2>
+<div id="cards" class="cards"></div>
+</section>
+
+<section class="panel">
+<h2>3. Parcelle et calcul d’arrosage</h2>
+<div class="grid">
+<input id="parcelName" placeholder="Nom parcelle ex : Tomates serre">
+<input id="surface" type="number" value="10" step="0.1" placeholder="Surface m²">
+<select id="culture" onchange="setKcFromCulture()">
+<option value="1.00">Culture personnalisée Kc 1.00</option>
+<option value="0.70">Salade Kc 0.70</option>
+<option value="0.85">Fraise Kc 0.85</option>
+<option value="1.05">Tomate Kc 1.05</option>
+<option value="1.10">Concombre Kc 1.10</option>
+<option value="0.90">Pomme de terre Kc 0.90</option>
+<option value="0.75">Oignon Kc 0.75</option>
+<option value="0.65">Carotte Kc 0.65</option>
+<option value="1.15">Maïs Kc 1.15</option>
+<option value="1.20">Menthe Kc 1.20</option>
+</select>
+<input id="kc" type="number" value="1" step="0.05" placeholder="Kc">
+<input id="debit" type="number" value="2" step="0.1" placeholder="Débit goutteur L/h">
+<input id="goutteurs" type="number" value="10" step="1" placeholder="Nombre goutteurs">
+<button onclick="calculateIrrigation()">Calculer</button>
+<button onclick="saveParcel()">Sauvegarder parcelle</button>
+</div>
+<p class="small">Besoin eau = ETP × Kc × surface. 1 mm sur 1 m² = 1 litre.</p>
+<div id="irrigationCards" class="cards"></div>
+</section>
+
+<section class="panel">
+<h2>4. Parcelles sauvegardées</h2>
+<div id="parcelList"></div>
+</section>
+
+<section class="panel">
+<h2>5. Alertes agricoles</h2>
+<div id="alerts" class="cards"></div>
+</section>
+
+<section class="panel">
+<h2>6. Graphiques 16 jours</h2>
+<canvas id="chartCanvas" width="1100" height="300"></canvas>
+<br><br>
+<div class="grid">
+<button onclick="drawChart('etp')">Graphique ETP</button>
+<button onclick="drawChart('rain')">Graphique pluie</button>
+<button onclick="drawChart('temp')">Graphique température max</button>
+<button onclick="drawChart('humidity')">Graphique humidité</button>
+</div>
+</section>
+
+<section class="panel">
+<h2>7. Tableau météo 16 jours</h2>
+<div class="grid">
+<button onclick="exportCSV()">Exporter CSV / Excel</button>
+<button onclick="window.print()">Exporter PDF / Imprimer</button>
+</div>
+<br>
+<div class="tablebox">
+<table>
+<thead>
+<tr>
+<th>Date</th><th>ETP</th><th>Soleil h</th><th>Pluie</th><th>Risque pluie</th><th>Humidité</th>
+<th>Vent</th><th>Direction</th><th>Sol</th><th>Air min</th><th>Air max</th><th>Rosée</th>
+</tr>
+</thead>
+<tbody id="forecastTable"></tbody>
+</table>
+</div>
+</section>
+
+</main>
+
+<script>
+let communes=[], weather=null, selectedDay=0, currentCity="", currentPostal="";
+
+window.onload=()=>{
+  const p=localStorage.getItem("postalCode");
+  if(p) postalCode.value=p;
+  displayParcels();
+};
+
+async function searchCommunes(){
+  clearMsg();
+  const cp=postalCode.value.trim();
+  if(!cp){error.innerHTML="Entre un code postal.";return;}
+  info.innerHTML="Recherche communes...";
+  const url=`https://geo.api.gouv.fr/communes?codePostal=${cp}&fields=nom,centre&format=json`;
+  const r=await fetch(url);
+  communes=await r.json();
+  communeSelect.innerHTML='<option value="">Commune automatique</option>';
+  communes.forEach((c,i)=>{
+    const o=document.createElement("option");
+    o.value=i;o.textContent=c.nom;communeSelect.appendChild(o);
+  });
+  localStorage.setItem("postalCode",cp);
+  info.innerHTML=communes.length+" commune(s) trouvée(s).";
+}
+
+async function loadWeather(){
+  clearMsg();
+  if(communes.length===0) await searchCommunes();
+  if(communes.length===0){error.innerHTML="Commune introuvable.";return;}
+
+  selectedDay=parseInt(daySelect.value);
+  const c=communeSelect.value===""?communes[0]:communes[parseInt(communeSelect.value)];
+  currentCity=c.nom;
+  currentPostal=postalCode.value.trim();
+
+  const lon=c.centre.coordinates[0], lat=c.centre.coordinates[1];
+  info.innerHTML="Chargement météo...";
+
+  const url=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&timezone=Europe/Paris&forecast_days=16&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,et0_fao_evapotranspiration,sunshine_duration,wind_speed_10m_max,wind_direction_10m_dominant&hourly=relative_humidity_2m,dew_point_2m,soil_temperature_0cm`;
+  const r=await fetch(url);
+  weather=await r.json();
+
+  if(!weather.daily){error.innerHTML="Données météo indisponibles.";return;}
+
+  displayDay();
+  displayTable();
+  calculateIrrigation();
+  displayAlerts();
+  drawChart("etp");
+  info.innerHTML=`Météo affichée pour ${currentCity} - ${currentPostal}`;
+}
+
+function displayDay(){
+  const d=weather.daily,h=weather.hourly,i=selectedDay,date=d.time[i];
+  const idx=indexes(date);
+  const hum=avg(idx.map(x=>h.relative_humidity_2m[x]));
+  const dew=avg(idx.map(x=>h.dew_point_2m[x]));
+  const soil=avg(idx.map(x=>h.soil_temperature_0cm[x]));
+  const rain=d.precipitation_sum[i], risk=d.precipitation_probability_max[i];
+  const tmin=d.temperature_2m_min[i], tmax=d.temperature_2m_max[i];
+  const wind=d.wind_speed_10m_max[i];
+
+  cards.innerHTML=
+  card("Lieu",currentCity+" - "+currentPostal,"blue")+
+  card("Date",formatDate(date),"blue")+
+  card("ETP",fmt(d.et0_fao_evapotranspiration[i],"mm"))+
+  card("Durée ensoleillement",fmt(d.sunshine_duration[i]/3600,"h"))+
+  card("Précipitation",fmt(rain,"mm"),rain>5?"warn":"")+
+  card("Risque précipitation",fmt(risk,"%"),risk>60?"warn":"")+
+  card("Humidité moyenne",fmt(hum,"%"),hum>85?"warn":"")+
+  card("Vitesse vent max",fmt(wind,"km/h"),wind>40?"danger":"")+
+  card("Direction vent",windDir(d.wind_direction_10m_dominant[i]))+
+  card("Température sol",fmt(soil,"°C"))+
+  card("Air min",fmt(tmin,"°C"),tmin<3?"danger":"")+
+  card("Air max",fmt(tmax,"°C"),tmax>30?"danger":"")+
+  card("Température rosée",fmt(dew,"°C"));
+}
+
+function calculateIrrigation(){
+  if(!weather)return;
+  const s=parseFloat(surface.value), k=parseFloat(kc.value), db=parseFloat(debit.value), g=parseFloat(goutteurs.value);
+  const etp=weather.daily.et0_fao_evapotranspiration[selectedDay];
+  const pluie=weather.daily.precipitation_sum[selectedDay];
+  const brut=etp*k*s;
+  const pluieL=pluie*s;
+  const net=Math.max(0,brut-pluieL);
+  const debitTotal=db*g;
+  const min=debitTotal>0?(net/debitTotal)*60:0;
+
+  irrigationCards.innerHTML=
+  card("Besoin brut",fmt(brut,"L"))+
+  card("Pluie estimée",fmt(pluieL,"L"),"blue")+
+  card("Besoin net",fmt(net,"L"),net>30?"warn":"")+
+  card("Débit total",fmt(debitTotal,"L/h"))+
+  card("Temps arrosage",fmt(min,"min"),min>60?"warn":"");
+}
+
+function displayAlerts(){
+  if(!weather)return;
+  const d=weather.daily,h=weather.hourly,i=selectedDay,date=d.time[i];
+  const idx=indexes(date);
+  const hum=avg(idx.map(x=>h.relative_humidity_2m[x]));
+  const dew=avg(idx.map(x=>h.dew_point_2m[x]));
+  const tmin=d.temperature_2m_min[i], tmax=d.temperature_2m_max[i], rain=d.precipitation_sum[i], wind=d.wind_speed_10m_max[i];
+
+  let html="";
+  html+=card("Risque gel",tmin<=0?"Fort":tmin<3?"Moyen":"Faible",tmin<3?"danger":"");
+  html+=card("Risque canicule",tmax>=35?"Fort":tmax>=30?"Moyen":"Faible",tmax>=30?"danger":"");
+  html+=card("Risque mildiou",(hum>85&&rain>1)?"Fort":hum>80?"Moyen":"Faible",(hum>80)?"warn":"");
+  html+=card("Risque oïdium",(hum>70&&rain<1&&tmax>20)?"Moyen à fort":"Faible",(hum>70&&rain<1)?"warn":"");
+  html+=card("Stress vent",wind>45?"Fort":wind>30?"Moyen":"Faible",wind>30?"warn":"");
+  html+=card("Rosée / humidité",dew!==null?fmt(dew,"°C"):"-");
+  alerts.innerHTML=html;
+}
+
+function displayTable(){
+  const d=weather.daily,h=weather.hourly;
+  forecastTable.innerHTML="";
+  for(let i=0;i<d.time.length;i++){
+    const idx=indexes(d.time[i]);
+    const hum=avg(idx.map(x=>h.relative_humidity_2m[x]));
+    const dew=avg(idx.map(x=>h.dew_point_2m[x]));
+    const soil=avg(idx.map(x=>h.soil_temperature_0cm[x]));
+    forecastTable.innerHTML+=`
+    <tr>
+    <td>${formatDate(d.time[i])}</td>
+    <td>${num(d.et0_fao_evapotranspiration[i])}</td>
+    <td>${num(d.sunshine_duration[i]/3600)}</td>
+    <td>${num(d.precipitation_sum[i])}</td>
+    <td>${num(d.precipitation_probability_max[i])}</td>
+    <td>${num(hum)}</td>
+    <td>${num(d.wind_speed_10m_max[i])}</td>
+    <td>${windDir(d.wind_direction_10m_dominant[i])}</td>
+    <td>${num(soil)}</td>
+    <td>${num(d.temperature_2m_min[i])}</td>
+    <td>${num(d.temperature_2m_max[i])}</td>
+    <td>${num(dew)}</td>
+    </tr>`;
+  }
+}
+
+function drawChart(type){
+  if(!weather)return;
+  const ctx=chartCanvas.getContext("2d");
+  ctx.clearRect(0,0,chartCanvas.width,chartCanvas.height);
+  const d=weather.daily,h=weather.hourly;
+  let values=[],title="";
+
+  if(type==="etp"){values=d.et0_fao_evapotranspiration;title="ETP mm";}
+  if(type==="rain"){values=d.precipitation_sum;title="Pluie mm";}
+  if(type==="temp"){values=d.temperature_2m_max;title="Température max °C";}
+  if(type==="humidity"){
+    values=d.time.map(date=>avg(indexes(date).map(x=>h.relative_humidity_2m[x])));
+    title="Humidité moyenne %";
+  }
+
+  const max=Math.max(...values.filter(v=>!isNaN(v)),1);
+  ctx.font="18px Arial";ctx.fillText(title,20,28);
+  const w=chartCanvas.width/(values.length+1);
+  values.forEach((v,i)=>{
+    const bar=(v/max)*210;
+    const x=40+i*w;
+    const y=260-bar;
+    ctx.fillRect(x,y,w*0.55,bar);
+    ctx.font="11px Arial";
+    ctx.fillText(num(v),x,y-5);
+    ctx.fillText(i+1,x,285);
+  });
+}
+
+function saveParcel(){
+  const data={
+    name:parcelName.value||"Parcelle",
+    surface:surface.value,
+    kc:kc.value,
+    debit:debit.value,
+    goutteurs:goutteurs.value,
+    culture:culture.options[culture.selectedIndex].text
+  };
+  const list=JSON.parse(localStorage.getItem("parcels")||"[]");
+  list.push(data);
+  localStorage.setItem("parcels",JSON.stringify(list));
+  displayParcels();
+}
+
+function displayParcels(){
+  const list=JSON.parse(localStorage.getItem("parcels")||"[]");
+  if(list.length===0){parcelList.innerHTML="<p>Aucune parcelle sauvegardée.</p>";return;}
+  parcelList.innerHTML=list.map((p,i)=>`
+  <div class="card">
+  <strong>${p.name}</strong>
+  <p>${p.culture} — ${p.surface} m² — Kc ${p.kc} — ${p.goutteurs} goutteurs × ${p.debit} L/h</p>
+  <button onclick="loadParcel(${i})">Charger</button>
+  <button onclick="deleteParcel(${i})">Supprimer</button>
+  </div><br>`).join("");
+}
+
+function loadParcel(i){
+  const p=JSON.parse(localStorage.getItem("parcels"))[i];
+  parcelName.value=p.name;surface.value=p.surface;kc.value=p.kc;debit.value=p.debit;goutteurs.value=p.goutteurs;
+  calculateIrrigation();
+}
+
+function deleteParcel(i){
+  const list=JSON.parse(localStorage.getItem("parcels")||"[]");
+  list.splice(i,1);
+  localStorage.setItem("parcels",JSON.stringify(list));
+  displayParcels();
+}
+
+function exportCSV(){
+  if(!weather)return;
+  let csv="Date;ETP;Soleil h;Pluie;Risque pluie;Air min;Air max;Vent\n";
+  const d=weather.daily;
+  for(let i=0;i<d.time.length;i++){
+    csv+=`${d.time[i]};${num(d.et0_fao_evapotranspiration[i])};${num(d.sunshine_duration[i]/3600)};${num(d.precipitation_sum[i])};${num(d.precipitation_probability_max[i])};${num(d.temperature_2m_min[i])};${num(d.temperature_2m_max[i])};${num(d.wind_speed_10m_max[i])}\n`;
+  }
+  const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download="meteo_agricole.csv";
+  a.click();
+}
+
+function setKcFromCulture(){kc.value=culture.value;calculateIrrigation();}
+function indexes(date){return weather.hourly.time.map((t,i)=>t.startsWith(date)?i:-1).filter(i=>i!==-1);}
+function avg(a){const v=a.filter(x=>x!==null&&x!==undefined&&!isNaN(x));return v.length?v.reduce((x,y)=>x+y,0)/v.length:null;}
+function fmt(v,u){return v===null||v===undefined||isNaN(v)?"-":Number(v).toFixed(1)+" "+u;}
+function num(v){return v===null||v===undefined||isNaN(v)?"-":Number(v).toFixed(1);}
+function card(l,v,c=""){return `<div class="card ${c}"><strong>${l}</strong><span>${v}</span></div>`;}
+function clearMsg(){info.innerHTML="";error.innerHTML="";}
+function formatDate(s){return new Date(s).toLocaleDateString("fr-FR",{weekday:"short",day:"2-digit",month:"2-digit"});}
+function windDir(d){
+  if(d===null||d===undefined||isNaN(d))return "-";
+  const dirs=["Nord","Nord-Est","Est","Sud-Est","Sud","Sud-Ouest","Ouest","Nord-Ouest"];
+  return dirs[Math.round(d/45)%8]+" ("+Math.round(d)+"°)";
+}
+</script>
+
+</body>
+</html>
